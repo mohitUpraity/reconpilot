@@ -76,8 +76,8 @@ def test_connection() -> dict:
                     },
                     "note": f"Successfully verified live connection to {model}."
                 }
-            elif r.status_code == 404:
-                last_err = f"Model {model} not found on v1beta API."
+            elif r.status_code in (404, 429, 500, 502, 503, 504):
+                last_err = f"Model {model} unavailable (status {r.status_code}): {r.text[:200]}"
                 continue
             else:
                 return {
@@ -133,8 +133,14 @@ def investigate(evidence_packet: dict) -> dict:
                 elif r.status_code == 429:
                     wait_sec = int(r.headers.get("Retry-After", 5 * (attempt + 1)))
                     time.sleep(wait_sec)
-                    last_error = f"Gemini 429 Rate Limit encountered. Automatically backed off for {wait_sec}s (Attempt {attempt+1}/3)."
+                    last_error = f"Gemini 429 Rate Limit encountered on {model}. Automatically backed off for {wait_sec}s (Attempt {attempt+1}/3)."
                     continue
+                elif r.status_code in (500, 502, 503, 504):
+                    last_error = f"Gemini API error {r.status_code} on {model}: {r.text[:300]}"
+                    if attempt < 2:
+                        time.sleep(2 * (attempt + 1))
+                        continue
+                    break
                 elif r.status_code == 404:
                     last_error = f"Model {model} not found (404). Trying next compatible model..."
                     break

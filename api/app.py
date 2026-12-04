@@ -30,8 +30,10 @@ app = FastAPI(
 app.include_router(webhook_router)
 app.mount("/web", StaticFiles(directory=str(ROOT / "web")), name="web")
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health():
+    conn = get_conn()
+    conn.execute("SELECT 1").fetchone()
     return {"status": "ok", "service": "reconpilot", "version": "1.0.0"}
 
 @app.get("/api/v1/overview/{merchant_id}")
