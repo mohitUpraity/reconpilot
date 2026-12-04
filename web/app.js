@@ -780,11 +780,12 @@ let stagedBatchFiles = [];
 function inferSourceType(filename, headers) {
   const fn = (filename || '').toLowerCase();
   const hdrs = (headers || []).map(h => String(h).toLowerCase());
-  // 1. Bank statement
-  if (fn.includes('bank') || hdrs.includes('bank_txn_id') || (hdrs.includes('credit') && hdrs.includes('debit'))) return 'bank_statement';
-  // 2. Settlements (check before payments so settlement exports are accurately mapped)
+  // Settlement exports can contain both credit and debit columns, so detect
+  // them before applying the generic bank-statement column rule.
   if (fn.includes('settle') || hdrs.includes('settlement_id') || hdrs.includes('settlement_utr') || hdrs.includes('net_amount')) return 'settlements';
-  // 3. Invoices
+  // Bank statement
+  if (fn.includes('bank') || hdrs.includes('bank_txn_id') || (hdrs.includes('credit') && hdrs.includes('debit'))) return 'bank_statement';
+  // Invoices
   if (fn.includes('inv') || hdrs.includes('invoice_id') || hdrs.includes('receivable')) return 'invoices';
   // 4. Payments
   if (fn.includes('pay') || hdrs.includes('payment_id') || hdrs.includes('invoice_reference')) return 'payments';
@@ -851,7 +852,10 @@ async function ingestAllBatch() {
   }
   const btn = $('btnIngestAllBatch');
   const originalText = btn ? btn.textContent : '';
-  if (btn) btn.textContent = `⏳ Ingesting ${stagedBatchFiles.length} Documents & Reconciling...`;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = `⏳ Ingesting ${stagedBatchFiles.length} Documents & Reconciling...`;
+  }
 
   try {
     const payload = {
@@ -883,7 +887,10 @@ async function ingestAllBatch() {
   } catch (err) {
     showToast(`Batch ingest error: ${err.message}`, 'error');
   } finally {
-    if (btn) btn.textContent = originalText;
+    if (btn) {
+      btn.textContent = originalText;
+      btn.disabled = false;
+    }
   }
 }
 
@@ -957,7 +964,10 @@ async function confirmDeleteDocuments() {
   const selectedRadio = document.querySelector('input[name="deleteTarget"]:checked');
   const target = selectedRadio ? selectedRadio.value : 'all';
   const btn = $('btnConfirmDeleteDocuments');
-  if (btn) btn.textContent = '⏳ Deleting from DB...';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Deleting from DB...';
+  }
 
   try {
     const res = await post('/api/v1/db/delete-documents', {
@@ -976,7 +986,10 @@ async function confirmDeleteDocuments() {
   } catch (err) {
     showToast(`Delete error: ${err.message}`, 'error');
   } finally {
-    if (btn) btn.textContent = 'Confirm & Delete from DB';
+    if (btn) {
+      btn.textContent = 'Confirm & Delete from DB';
+      btn.disabled = false;
+    }
   }
 }
 

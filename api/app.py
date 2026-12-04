@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
-from db.database import init_db, get_conn
+from db.database import init_db, get_conn, serialized_db_write
 from db.repository import (
     list_cases, get_case, list_case_links, list_case_exceptions,
     resolve_case_manually, upsert_financial_record, audit
@@ -109,6 +109,7 @@ def case_detail(case_id: str):
     }
 
 @app.post("/api/v1/cases/{case_id}/resolve")
+@serialized_db_write
 def resolve_case(case_id: str, req: ReviewResolution):
     try:
         return {"case": resolve_case_manually(case_id, req.action, req.payment_id, req.note, req.actor)}
@@ -303,6 +304,7 @@ def extract_row_name(r: dict, keys=("customer_name", "customer", "description", 
     return ""
 
 @app.post("/api/v1/import/upload")
+@serialized_db_write
 def import_upload(req: ImportUploadRequest):
     reader = csv.DictReader(io.StringIO(req.content))
     imported = 0
@@ -360,10 +362,12 @@ def import_upload(req: ImportUploadRequest):
     }
 
 @app.post("/api/v1/import/batch-upload")
+@serialized_db_write
 def import_batch_upload(req: BatchUploadRequest):
     merchant_id = req.merchant_id or "merchant_demo"
     total_imported = 0
     file_results = []
+    import_conn = get_conn()
     try:
         for item in req.files:
             reader = csv.DictReader(io.StringIO(item.content))
@@ -375,7 +379,7 @@ def import_batch_upload(req: BatchUploadRequest):
                     upsert_financial_record(
                         merchant_id, "merchant", f"INV:{inv_id}", "invoice",
                         extract_row_date(r), amount, r.get("currency", "INR"),
-                        "receivable", extract_row_name(r), inv_id, "Invoice", r
+                        "receivable", extract_row_name(r), inv_id, "Invoice", r, conn=import_conn
                     )
                     file_count += 1
                 elif item.source_type == "payments":
@@ -385,7 +389,7 @@ def import_batch_upload(req: BatchUploadRequest):
                         merchant_id, "payment", pid, "payment",
                         extract_row_date(r), amount, r.get("currency", "INR"),
                         "credit", extract_row_name(r), extract_row_ref(r),
-                        r.get("description", "Payment"), r
+                        r.get("description", "Payment"), r, conn=import_conn
                     )
                     file_count += 1
                 elif item.source_type == "settlements":
@@ -394,7 +398,8 @@ def import_batch_upload(req: BatchUploadRequest):
                     upsert_financial_record(
                         merchant_id, "razorpay", sid, "settlement",
                         extract_row_date(r), amount, r.get("currency", "INR"),
-                        "credit", "", extract_row_ref(r, ("utr", "settlement_utr", "reference")), "Settlement", r
+                        "credit", "", extract_row_ref(r, ("utr", "settlement_utr", "reference")), "Settlement", r,
+                        conn=import_conn
                     )
                     file_count += 1
                 elif item.source_type == "bank_statement":
@@ -406,7 +411,8 @@ def import_batch_upload(req: BatchUploadRequest):
                     upsert_financial_record(
                         merchant_id, "bank", btid, "bank_transaction",
                         extract_row_date(r), amount, "INR",
-                        direction, "", extract_row_ref(r, ("reference", "utr", "description")), r.get("description", "Bank Transaction"), r
+                        direction, "", extract_row_ref(r, ("reference", "utr", "description")),
+                        r.get("description", "Bank Transaction"), r, conn=import_conn
                     )
                     file_count += 1
 
@@ -416,6 +422,12 @@ def import_batch_upload(req: BatchUploadRequest):
                 "source_type": item.source_type,
                 "imported_rows": file_count
             })
+
+        # Commit one batch transaction instead of opening and committing once
+        # for every CSV row.
+        import_conn.commit()
+        import_conn.close()
+        import_conn = None
 
         # Auto-reconcile after batch import if requested
         recon_summary = {}
@@ -457,9 +469,13 @@ def import_batch_upload(req: BatchUploadRequest):
             }
         }
     except Exception as exc:
+        if import_conn is not None:
+            import_conn.rollback()
+            import_conn.close()
         raise HTTPException(status_code=400, detail=f"Batch import error: {str(exc)}")
 
 @app.post("/api/v1/db/delete-documents")
+@serialized_db_write
 def delete_documents(req: DeleteDocumentsRequest):
     merchant_id = req.merchant_id or "merchant_demo"
     conn = get_conn()
@@ -529,6 +545,7 @@ def delete_documents(req: DeleteDocumentsRequest):
     }
 
 @app.post("/api/v1/import/demo")
+@serialized_db_write
 def import_demo():
     from scripts.import_benchmark import main as import_benchmark
     import_benchmark()
@@ -549,6 +566,7 @@ def import_demo():
     }
 
 @app.post("/api/v1/reconcile/run")
+@serialized_db_write
 def reconcile_run(merchant_id: str = "merchant_demo"):
     from src.db_reconciliation import run as reconcile_invoices
 
@@ -721,6 +739,7 @@ def finance_chain(identifier: str):
     }
 
 @app.post("/api/v1/ai/investigate/{case_id}")
+@serialized_db_write
 def ai_investigate_case(case_id: str):
     conn = get_conn()
     case = conn.execute("SELECT * FROM reconciliation_cases WHERE case_id=?", (case_id,)).fetchone()

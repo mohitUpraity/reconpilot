@@ -2,11 +2,24 @@
 from __future__ import annotations
 from pathlib import Path
 import sqlite3
+from functools import wraps
+from threading import RLock
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = ROOT / "db" / "reconpilot.db"
 SCHEMA_PATH = ROOT / "db" / "schema.sql"
+
+# Render runs one Uvicorn worker. Serialize write workflows so upload,
+# reconciliation, and delete requests cannot interleave SQLite transactions.
+DATABASE_WRITE_LOCK = RLock()
+
+def serialized_db_write(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        with DATABASE_WRITE_LOCK:
+            return fn(*args, **kwargs)
+    return wrapped
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")

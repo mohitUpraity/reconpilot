@@ -4,7 +4,7 @@ from pathlib import Path
 import json
 from difflib import SequenceMatcher
 from .common import norm_ref, norm_name, date_distance
-from db.database import init_db
+from db.database import get_conn, init_db
 from db.repository import (
     list_records, create_case, create_link, create_exception,
     audit, clear_reconciliation_results
@@ -50,8 +50,10 @@ def reconcile_one(invoice,payments,used):
     return "UNRESOLVED",round(score,4),None,"Insufficient evidence to safely reconcile."
 
 def run(merchant_id=DEFAULT_MERCHANT):
-    init_db()
-    clear_reconciliation_results(merchant_id)
+    # The API initializes the schema at startup. Avoid schema/WAL setup during
+    # reconciliation, where another request may be writing.
+    conn = get_conn()
+    clear_reconciliation_results(merchant_id, conn=conn)
     invoices=list_records(merchant_id,"merchant","invoice")
     payments=list_records(merchant_id,"payment","payment")
     used=set(); results=[]
@@ -61,20 +63,23 @@ def run(merchant_id=DEFAULT_MERCHANT):
         cid=create_case(
             merchant_id,"invoice_to_payment",status,conf,
             inv["record_id"],selected["record_id"] if selected else None,
-            "db_reconciliation_v2",reason
+            "db_reconciliation_v2",reason,conn=conn
         )
         if selected:
             used.add(selected["record_id"])
             create_link(cid,inv["record_id"],selected["record_id"],
-                        "invoice_payment",conf,"db_reconciliation_v2")
+                        "invoice_payment",conf,"db_reconciliation_v2",conn=conn)
         else:
-            create_exception(cid,"HIGH" if status=="UNRESOLVED" else "MEDIUM",reason)
+            create_exception(cid,"HIGH" if status=="UNRESOLVED" else "MEDIUM",reason,conn=conn)
         audit(merchant_id,"RECONCILIATION_DECISION","system:reconciliation",{
             "invoice_record_id":inv["record_id"],
             "payment_record_id":selected["record_id"] if selected else None,
             "status":status,"confidence":conf
-        },case_id=cid)
+        },case_id=cid,conn=conn)
         results.append(status)
+
+    conn.commit()
+    conn.close()
 
     summary={
         "merchant_id":merchant_id,
@@ -89,4 +94,5 @@ def run(merchant_id=DEFAULT_MERCHANT):
     return summary
 
 if __name__=="__main__":
+    init_db()
     run()

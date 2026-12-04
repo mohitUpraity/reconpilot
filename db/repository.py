@@ -1,16 +1,18 @@
 
 from __future__ import annotations
 import json, uuid
-from .database import get_conn, now
+from .database import get_conn, now, serialized_db_write
 
+@serialized_db_write
 def upsert_financial_record(
     merchant_id, source, source_record_id, record_type, event_date,
     amount, currency, direction, customer_name, reference,
-    description, raw
+    description, raw, conn=None
 ):
     rid = f"{source}:{source_record_id}"
     ts = now()
-    conn = get_conn()
+    owns_connection = conn is None
+    conn = conn or get_conn()
     conn.execute("""
     INSERT INTO financial_records(
         record_id, merchant_id, source, source_record_id, record_type,
@@ -33,16 +35,19 @@ def upsert_financial_record(
         reference, description, json.dumps(raw, separators=(",",":")),
         ts, ts
     ))
-    conn.commit()
-    conn.close()
+    if owns_connection:
+        conn.commit()
+        conn.close()
     return rid
 
+@serialized_db_write
 def create_case(
     merchant_id, case_type, status, confidence,
-    primary_record_id, matched_record_id, decision_source, reason
+    primary_record_id, matched_record_id, decision_source, reason, conn=None
 ):
     cid = f"CASE-{uuid.uuid4().hex[:10].upper()}"
-    conn = get_conn()
+    owns_connection = conn is None
+    conn = conn or get_conn()
     ts = now()
     conn.execute("""
     INSERT INTO reconciliation_cases(
@@ -54,36 +59,47 @@ def create_case(
         cid, merchant_id, case_type, status, confidence,
         primary_record_id, matched_record_id, decision_source, reason, ts, ts
     ))
-    conn.commit(); conn.close()
+    if owns_connection:
+        conn.commit(); conn.close()
     return cid
 
-def create_link(case_id, from_record_id, to_record_id, link_type, confidence, decision_source):
-    conn = get_conn()
+@serialized_db_write
+def create_link(case_id, from_record_id, to_record_id, link_type, confidence, decision_source, conn=None):
+    owns_connection = conn is None
+    conn = conn or get_conn()
     conn.execute("""
     INSERT OR IGNORE INTO reconciliation_links(
         case_id,from_record_id,to_record_id,link_type,confidence,decision_source,created_at
     ) VALUES(?,?,?,?,?,?,?)
     """, (case_id,from_record_id,to_record_id,link_type,confidence,decision_source,now()))
-    conn.commit(); conn.close()
+    if owns_connection:
+        conn.commit(); conn.close()
 
-def create_exception(case_id, severity, reason):
+@serialized_db_write
+def create_exception(case_id, severity, reason, conn=None):
     eid=f"EX-{uuid.uuid4().hex[:10].upper()}"
-    conn=get_conn()
+    owns_connection = conn is None
+    conn=conn or get_conn()
     conn.execute("""
     INSERT INTO exceptions(exception_id,case_id,severity,reason,status,created_at)
     VALUES(?,?,?,?,?,?)
     """,(eid,case_id,severity,reason,"OPEN",now()))
-    conn.commit(); conn.close()
+    if owns_connection:
+        conn.commit(); conn.close()
     return eid
 
-def audit(merchant_id,event_type,actor,payload,case_id=None):
-    conn=get_conn()
+@serialized_db_write
+def audit(merchant_id,event_type,actor,payload,case_id=None,conn=None):
+    owns_connection = conn is None
+    conn=conn or get_conn()
     conn.execute("""
     INSERT INTO audit_events(merchant_id,case_id,event_type,actor,payload_json,created_at)
     VALUES(?,?,?,?,?,?)
     """,(merchant_id,case_id,event_type,actor,json.dumps(payload,separators=(",",":")),now()))
-    conn.commit(); conn.close()
+    if owns_connection:
+        conn.commit(); conn.close()
 
+@serialized_db_write
 def save_webhook_event(event_id,merchant_id,provider,event_type,signature_valid,payload):
     conn=get_conn()
     cur=conn.execute("""
@@ -96,14 +112,17 @@ def save_webhook_event(event_id,merchant_id,provider,event_type,signature_valid,
     conn.commit(); conn.close()
     return inserted
 
-def clear_reconciliation_results(merchant_id):
-    conn=get_conn()
+@serialized_db_write
+def clear_reconciliation_results(merchant_id, conn=None):
+    owns_connection = conn is None
+    conn=conn or get_conn()
     conn.execute("""DELETE FROM reconciliation_links
                     WHERE case_id IN (SELECT case_id FROM reconciliation_cases WHERE merchant_id=?)""",(merchant_id,))
     conn.execute("""DELETE FROM exceptions
                     WHERE case_id IN (SELECT case_id FROM reconciliation_cases WHERE merchant_id=?)""",(merchant_id,))
     conn.execute("DELETE FROM reconciliation_cases WHERE merchant_id=?",(merchant_id,))
-    conn.commit(); conn.close()
+    if owns_connection:
+        conn.commit(); conn.close()
 
 def list_records(merchant_id, source=None, record_type=None):
     conn=get_conn()
