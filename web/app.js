@@ -29,8 +29,15 @@ async function post(path, body = {}) {
     body: JSON.stringify(body)
   });
   if (!r.ok) {
-    const err = await r.json().catch(() => ({ detail: 'Request failed' }));
-    throw Error(err.detail || `HTTP ${r.status}`);
+    const responseText = await r.text().catch(() => '');
+    let detail = responseText;
+    try {
+      const err = JSON.parse(responseText);
+      detail = err.detail || err.message || responseText;
+    } catch (_) {
+      // Some proxy and server errors are plain text rather than JSON.
+    }
+    throw Error(detail || `HTTP ${r.status}`);
   }
   return r.json();
 }

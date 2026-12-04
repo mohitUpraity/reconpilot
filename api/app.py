@@ -33,7 +33,10 @@ app.mount("/web", StaticFiles(directory=str(ROOT / "web")), name="web")
 @app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     conn = get_conn()
-    conn.execute("SELECT 1").fetchone()
+    try:
+        conn.execute("SELECT 1").fetchone()
+    finally:
+        conn.close()
     return {"status": "ok", "service": "reconpilot", "version": "1.0.0"}
 
 @app.get("/api/v1/overview/{merchant_id}")
@@ -304,8 +307,6 @@ def import_upload(req: ImportUploadRequest):
     reader = csv.DictReader(io.StringIO(req.content))
     imported = 0
     merchant_id = req.merchant_id or "merchant_demo"
-    init_db()
-
     for r in reader:
         if req.source_type == "invoices":
             inv_id = r.get("invoice_id") or r.get("id") or f"INV_{uuid.uuid4().hex[:6]}"
@@ -363,8 +364,6 @@ def import_batch_upload(req: BatchUploadRequest):
     merchant_id = req.merchant_id or "merchant_demo"
     total_imported = 0
     file_results = []
-    init_db()
-
     try:
         for item in req.files:
             reader = csv.DictReader(io.StringIO(item.content))
