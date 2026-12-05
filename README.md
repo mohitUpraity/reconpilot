@@ -16,15 +16,32 @@ git clone <repo> && cd reconpilot_phase14_final
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # add GEMINI_API_KEY
-python -m db.database && python scripts/import_benchmark.py
-python -m src.db_reconciliation
-uvicorn api.app:app --reload --port 8000
+./run_web.sh                    # initializes DB, imports data, reconciles, and starts server on :8000
 # Open http://127.0.0.1:8000
 ```
 
+Or run each step manually:
+
 ```bash
-pytest -q                       # 10 passed
+python -m db.database && python scripts/import_benchmark.py
+python -m src.db_reconciliation
+uvicorn api.app:app --reload --port 8000
 ```
+
+```bash
+pytest tests/ -q                # 10 passed
+```
+
+---
+
+## Free Cloud Deployment (Render)
+
+ReconPilot runs as a single Python service (FastAPI + static `web/` UI + SQLite)—no separate frontend, external database, Dockerfile, or live Razorpay keys are needed for synthetic data. See [docs/deployment.md](docs/deployment.md) for full details.
+
+- **Build Command:** `pip install -r requirements.txt`
+- **Start Command:** `python -m db.database && python scripts/import_benchmark.py && python -m src.db_reconciliation && uvicorn api.app:app --host 0.0.0.0 --port ${PORT:-8000}`
+- **Health Check Path:** `/health` (supports `GET` and `HEAD` for UptimeRobot / cron-job.org keep-alive pings)
+- **Env Vars:** `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-2.5-flash-lite`, `USE_LIVE_LLM=true`, `LLM_PROVIDER=gemini`, `MERCHANT_ID=merchant_demo`
 
 ---
 
@@ -629,7 +646,7 @@ merchants               -- merchant registry
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/health` | GET | Service health check |
+| `/health` | GET, HEAD | Service health check (SQLite `SELECT 1`) |
 | `/api/v1/overview/{merchant_id}` | GET | Live DB counts (records, cases, exceptions) |
 | `/api/v1/cases/{merchant_id}` | GET | List cases, filterable by status |
 | `/api/v1/cases/detail/{case_id}` | GET | Full case detail + links + exceptions + review candidates |
@@ -725,7 +742,7 @@ RAZORPAY_WEBHOOK_SECRET=xxxx
 
 ```bash
 # Tests
-pytest -q                              # 10 passed
+pytest tests/ -q                       # 10 passed
 
 # Server
 curl http://127.0.0.1:8000/health      # {"status":"ok"}
