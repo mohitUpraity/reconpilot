@@ -1,4 +1,7 @@
 fastapi>=0.115
+# FastAPI 0.165.1 uses positional OpenTelemetry logger arguments; 1.46.0
+# temporarily made these keyword-only. 1.46.1 restores compatibility.
+opentelemetry-api==1.46.1
 uvicorn[standard]>=0.30
 pydantic>=2.8
 python-dotenv>=1.0
