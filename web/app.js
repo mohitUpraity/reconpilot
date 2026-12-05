@@ -28,8 +28,12 @@ async function post(path, body = {}) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
+  const contentType = r.headers.get('content-type') || '';
   if (!r.ok) {
     const responseText = await r.text().catch(() => '');
+    if (contentType.includes('text/html') || /^\s*<!doctype\s+html/i.test(responseText) || /<html\b/i.test(responseText)) {
+      throw Error(`Render returned an HTML error page (HTTP ${r.status}). The service may have been restarting. Your files are still queued; wait for deployment to finish, then retry.`);
+    }
     let detail = responseText;
     try {
       const err = JSON.parse(responseText);
@@ -38,6 +42,9 @@ async function post(path, body = {}) {
       // Some proxy and server errors are plain text rather than JSON.
     }
     throw Error(detail || `HTTP ${r.status}`);
+  }
+  if (!contentType.includes('application/json')) {
+    throw Error(`The server returned an unexpected response (HTTP ${r.status}). Your files are still queued; please retry once the service is available.`);
   }
   return r.json();
 }
